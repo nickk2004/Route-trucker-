@@ -128,9 +128,9 @@ function updatePosition(p) {
 
   if(follow) map.panTo(point);
 
-  if(active && p.coords.accuracy <= 40) {
+  if(active && p.coords.accuracy <= 15) {
     const previous = segment[segment.length-1];
-    if(!previous || map.distance(previous,point)>=3) {
+    if(!previous || map.distance(previous,point)>=15) {
       segment.push(point);
       draw(today);
       if(!save()) return;
