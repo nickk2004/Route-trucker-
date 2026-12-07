@@ -1,0 +1,209 @@
+
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Route Tracker</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: -apple-system, sans-serif;
+  background: #111827;
+  color: white;
+}
+header {
+  padding: 14px;
+  font-size: 22px;
+  font-weight: bold;
+}
+#map { height: 60dvh; width: 100%; }
+.controls { padding: 12px; }
+button, select {
+  padding: 12px;
+  border: 0;
+  border-radius: 10px;
+  font-size: 15px;
+  margin: 4px 0;
+}
+button { color: white; background: #374151; }
+#start { background: #15803d; }
+#stop { background: #b91c1c; }
+#status { font-size: 14px; margin: 8px 0; }
+select { width: 100%; }
+</style>
+</head>
+<body>
+<header>Route Tracker</header>
+<div id="map"></div>
+<div class="controls">
+<div id="status">Έτοιμο για καταγραφή</div>
+<button id="start">Έναρξη</button>
+<button id="stop">Τερματισμός</button>
+<button id="locate">Η θέση μου</button>
+<select id="history"></select>
+</div>
+<script>
+const map = L.map('map').setView([40.69,21.68],15);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+  maxZoom:19,
+  attribution:'&copy; OpenStreetMap contributors'
+}).addTo(map);
+
+const status = document.getElementById('status');
+const history = document.getElementById('history');
+let routes = {};
+try {
+  routes = JSON.parse(localStorage.getItem('routes') || '{}');
+} catch(e) {}
+
+const now = new Date();
+const today = [
+  now.getFullYear(),
+  String(now.getMonth()+1).padStart(2,'0'),
+  String(now.getDate()).padStart(2,'0')
+].join('-');
+
+let watch = null;
+let marker = null;
+let active = false;
+let segment = null;
+let layers = L.layerGroup().addTo(map);
+let last = null;
+let follow = true;
+
+function save() {
+  try {
+    localStorage.setItem('routes',JSON.stringify(routes));
+    return true;
+  } catch(e) {
+    status.textContent = 'Σφάλμα αποθήκευσης!';
+    return false;
+  }
+}
+
+function draw(day) {
+  layers.clearLayers();
+  (routes[day] || []).forEach(points => {
+    L.polyline(points,{
+      color:'#16a34a',
+      weight:7,
+      opacity:0.9
+    }).addTo(layers);
+  });
+}
+
+function refreshHistory() {
+  history.innerHTML = '';
+  [...new Set([today,...Object.keys(routes)])]
+  .sort().reverse().forEach(day => {
+    const option = document.createElement('option');
+    option.value = day;
+    option.textContent = day === today ? 'Σήμερα - '+day : day;
+    history.appendChild(option);
+  });
+  history.value = today;
+}
+
+function updatePosition(p) {
+  const point = [p.coords.latitude,p.coords.longitude];
+  last = point;
+
+  if (!marker) {
+    marker = L.circleMarker(point,{
+      radius:9,
+      color:'white',
+      weight:3,
+      fillColor:'#2563eb',
+      fillOpacity:1
+    }).addTo(map);
+    map.setView(point,17);
+  } else {
+    marker.setLatLng(point);
+  }
+
+  if(follow) map.panTo(point);
+
+  if(active && p.coords.accuracy <= 40) {
+    const previous = segment[segment.length-1];
+    if(!previous || map.distance(previous,point)>=3) {
+      segment.push(point);
+      draw(today);
+      if(!save()) return;
+    }
+    status.textContent = 'Καταγραφή σε εξέλιξη • GPS '+Math.round(p.coords.accuracy)+' m';
+  } else if(active) {
+    status.textContent = 'Αναμονή για καλύτερο GPS';
+  } else {
+    status.textContent = 'GPS ενεργό';
+  }
+}
+
+function gpsError(e) {
+  status.textContent = 'Σφάλμα GPS: '+e.message;
+}
+
+function enableGPS() {
+  if(!navigator.geolocation) {
+    status.textContent = 'Το GPS δεν υποστηρίζεται';
+    return;
+  }
+  if(watch === null) {
+    watch = navigator.geolocation.watchPosition(
+      updatePosition,gpsError,{
+        enableHighAccuracy:true,
+        maximumAge:0,
+        timeout:15000
+      }
+    );
+  }
+}
+
+document.getElementById('start').onclick = () => {
+  if(active) return;
+  routes[today] = routes[today] || [];
+  segment = [];
+  routes[today].push(segment);
+  active = true;
+  follow = true;
+  history.value = today;
+  history.disabled = true;
+  draw(today);
+  status.textContent = 'Αναμονή GPS...';
+  enableGPS();
+};
+
+document.getElementById('stop').onclick = () => {
+  active = false;
+  history.disabled = false;
+  if(save()) status.textContent = 'Η διαδρομή αποθηκεύτηκε';
+};
+
+document.getElementById('locate').onclick = () => {
+  follow = true;
+  enableGPS();
+  if(last) map.setView(last,17);
+};
+
+map.on('dragstart',()=>{follow=false;});
+
+history.onchange = () => {
+  draw(history.value);
+  follow = false;
+  if(layers.getLayers().length) {
+    const group = L.featureGroup(layers.getLayers());
+    if(group.getBounds().isValid()) {
+      map.fitBounds(group.getBounds(),{padding:[20,20]});
+    }
+  }
+};
+
+refreshHistory();
+draw(today);
+</script>
+</body>
+</html>
